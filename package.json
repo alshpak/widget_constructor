@@ -1,0 +1,33 @@
+{
+  "name": "widget-constructor",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@ui5/webcomponents": "~2.19.2",
+    "@ui5/webcomponents-base": "~2.19.2",
+    "@ui5/webcomponents-fiori": "~2.19.2",
+    "@ui5/webcomponents-icons": "~2.19.2",
+    "@ui5/webcomponents-react": "~2.19.0",
+    "@ui5/webcomponents-react-base": "^2.19.0",
+    "@ui5/webcomponents-react-charts": "^2.19.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.1.4",
+    "typescript": "^5.8.2",
+    "vite": "^7.3.1"
+  },
+  "engines": {
+    "node": ">=22",
+    "npm": ">=9.7"
+  }
+}

@@ -1,0 +1,186 @@
+/**
+ * LayoutEngine — pure, framework-agnostic grid layout calculator.
+ *
+ * Grid model: sparse, fixed width (GRID_COLS), infinite height.
+ * Each widget has an explicit {x, y, w, h} position; no auto-compaction.
+ *
+ * Collision resolution phases (in priority order):
+ *   A — Horizontal displacement (keep same row if space allows)
+ *   B — Smart swap (swap with drag origin when areas are similar ±20%)
+ *   C — Vertical cascade ("the push") with waterfall recursion
+ *
+ * All methods are pure — they never mutate their arguments.
+ */
+
+export const GRID_COLS = 4
+
+export interface GridItem {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export class LayoutEngine {
+  // ── Public API ─────────────────────────────────────────────────────────────
+
+  /** Returns all items that geometrically overlap `activeRect`, excluding `excludeId`. */
+  static getCollisions(
+    activeRect: Rect,
+    items: GridItem[],
+    excludeId?: string,
+  ): GridItem[] {
+    return items.filter(
+      item => item.id !== excludeId && LayoutEngine.rectsOverlap(activeRect, item),
+    )
+  }
+
+  /**
+   * Pure layout resolver.
+   * Moves `activeId` to `newPos`, clamps it to grid bounds, then resolves all
+   * collisions using Phase A → B → C.
+   *
+   * @param items     Current grid state (not mutated).
+   * @param activeId  ID of the widget being dragged.
+   * @param newPos    Proposed top-left grid coordinate for the dragged widget.
+   * @param originPos Grid coordinate where the drag started (used by Phase B).
+   * @returns         New grid state with all collisions resolved.
+   */
+  static resolveLayout(
+    items: GridItem[],
+    activeId: string,
+    newPos: { x: number; y: number },
+    originPos: { x: number; y: number },
+  ): GridItem[] {
+    const active = items.find(i => i.id === activeId)
+    if (!active) return items
+
+    // Clamp proposed position to grid bounds
+    const clampedX = Math.max(0, Math.min(GRID_COLS - active.w, newPos.x))
+    const clampedY = Math.max(0, newPos.y)
+    const activeRect: Rect = { x: clampedX, y: clampedY, w: active.w, h: active.h }
+
+    // Place active widget at the proposed (clamped) position
+    let result: GridItem[] = items.map(i =>
+      i.id === activeId ? { ...i, x: clampedX, y: clampedY } : { ...i },
+    )
+
+    // Resolve every colliding widget one by one
+    const collisions = LayoutEngine.getCollisions(activeRect, result, activeId)
+    for (const colliding of collisions) {
+      result = LayoutEngine.resolveOne(result, activeId, activeRect, colliding.id, originPos)
+    }
+
+    return result
+  }
+
+  // ── Private helpers ────────────────────────────────────────────────────────
+
+  private static rectsOverlap(a: Rect, b: Rect): boolean {
+    return (
+      a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y
+    )
+  }
+
+  private static overlapArea(a: Rect, b: Rect): number {
+    const xOverlap = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
+    const yOverlap = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+    return xOverlap * yOverlap
+  }
+
+  /** Fraction of `a`'s area that is covered by `b`. */
+  static overlapFraction(a: Rect, b: Rect): number {
+    const area = a.w * a.h
+    return area > 0 ? LayoutEngine.overlapArea(a, b) / area : 0
+  }
+
+  /** True if `rect` fits inside the grid without overlapping any other item. */
+  private static canPlace(rect: Rect, items: GridItem[], excludeId?: string): boolean {
+    if (rect.x < 0 || rect.x + rect.w > GRID_COLS || rect.y < 0) return false
+    return !items.some(
+      item => item.id !== excludeId && LayoutEngine.rectsOverlap(rect, item),
+    )
+  }
+
+  /**
+   * Resolve the collision between the dragged widget (`activeId` at `activeRect`)
+   * and a single colliding widget (`collidingId`), applying Phase A → B → C.
+   */
+  private static resolveOne(
+    items: GridItem[],
+    activeId: string,
+    activeRect: Rect,
+    collidingId: string,
+    originPos: { x: number; y: number },
+  ): GridItem[] {
+    const active = items.find(i => i.id === activeId)!
+    const colliding = items.find(i => i.id === collidingId)!
+
+    // ── Row Lock: widgets with w ≥ 3 skip Phase A & B → go straight to Phase C
+    const rowLocked = active.w >= 3 || colliding.w >= 3
+
+    if (!rowLocked) {
+      // ── Phase A: Horizontal displacement (keep same row) ───────────────────
+      if (colliding.w + active.w <= GRID_COLS) {
+        const candidateXs = [
+          activeRect.x + activeRect.w,   // try right of active
+          activeRect.x - colliding.w,    // try left of active
+        ]
+        for (const candidateX of candidateXs) {
+          if (candidateX < 0 || candidateX + colliding.w > GRID_COLS) continue
+          const candidate: Rect = {
+            x: candidateX, y: colliding.y, w: colliding.w, h: colliding.h,
+          }
+          if (LayoutEngine.canPlace(candidate, items, collidingId)) {
+            return items.map(i => i.id === collidingId ? { ...i, x: candidateX } : i)
+          }
+        }
+      }
+
+      // ── Phase B: Smart swap (similar area ±20%) ────────────────────────────
+      // Colliding moves to the drag-start position of the active widget.
+      const activeArea = active.w * active.h
+      const collidingArea = colliding.w * colliding.h
+      const areaRatio =
+        Math.abs(activeArea - collidingArea) / Math.max(activeArea, collidingArea)
+
+      if (areaRatio <= 0.2) {
+        const swapRect: Rect = {
+          x: originPos.x, y: originPos.y, w: colliding.w, h: colliding.h,
+        }
+        if (LayoutEngine.canPlace(swapRect, items, collidingId)) {
+          return items.map(i =>
+            i.id === collidingId ? { ...i, x: originPos.x, y: originPos.y } : i,
+          )
+        }
+      }
+    }
+
+    // ── Phase C: Vertical cascade ("the push") — waterfall recursion ──────────
+    const newY = activeRect.y + activeRect.h
+    let result = items.map(i => i.id === collidingId ? { ...i, y: newY } : i)
+
+    // Recursively resolve any secondary collisions caused by pushing
+    const pushed = result.find(i => i.id === collidingId)!
+    const pushedRect: Rect = { x: pushed.x, y: pushed.y, w: pushed.w, h: pushed.h }
+    const downstream = LayoutEngine.getCollisions(pushedRect, result, collidingId)
+
+    for (const next of downstream) {
+      if (next.id === activeId) continue
+      result = LayoutEngine.resolveOne(result, collidingId, pushedRect, next.id, originPos)
+    }
+
+    return result
+  }
+}

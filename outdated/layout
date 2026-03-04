@@ -1,0 +1,37 @@
+# Technical Specification: Sparse Dashboard Grid Logic (W=4)
+
+## 1. Grid Constraints
+* **Dimensions:** Fixed width 4 units, infinite height.
+* **Layout:** Sparse (non-compact). Widgets maintain their {x, y} coordinates. No global vertical gravity or auto-vacuuming.
+* **Widgets:** Logical sizes (e.g., 1x1, 2x2, 3x3, 1x3).
+
+## 2. Collision Resolution Algorithm (Priority Order)
+
+When **DraggedWidget** ($W_{drag}$) overlaps **StaticWidget** ($W_{static}$):
+
+### Phase A: Horizontal Displacement (Intra-row)
+* **Condition:** If ($W_{static}.w + W_{drag}.w \leq 4$) and widgets share the same y-axis or have significant vertical overlap.
+* **Action:** Shift $W_{static}$ to the nearest available x within [0, 4] that resolves the collision.
+* **Goal:** Keep widgets in the same row if space allows.
+
+### Phase B: Smart Swap
+* **Condition:** If Phase A fails AND $Area(W_{drag}) \approx Area(W_{static})$ (threshold: ±20%).
+* **Action:** $W_{static}$ moves to the **original** starting {x, y} coordinates where $W_{drag}$ began the current session.
+
+### Phase C: Vertical Cascade (The "Push")
+* **Condition:** If Phase A and B fail.
+* **Action:** Move $W_{static}$ down to $y = W_{drag}.y + W_{drag}.h$.
+* **Recursion:** If $W_{static}$ now overlaps $W_{other}$, repeat Phase C for $W_{other}$ (Waterfall effect).
+* **Constraint:** Only push widgets directly in the collision path to maintain layout sparsity.
+
+## 3. Ergonomics & UX Rules
+* **Hysteresis:** Trigger resolution only when $W_{drag}$ overlaps $W_{static}$ by >50% of its area OR remains over it for >200ms.
+* **Ghost Anchor:** Store the initial state at the start of the drag. If $W_{drag}$ is moved back within a 1-unit radius of its origin, reset all $W_{static}$ to their initial positions.
+* **Magnetism:** Snap $W_{drag}$ to integer coordinates {x, y} if released within a 0.5-unit radius of a valid slot.
+* **The "Row Lock":** If a widget has $w \geq 3$, it claims the entire row width. Any collision must trigger a vertical push.
+
+## 4. Implementation Requirements
+* **State:** Array of objects `{ id, x, y, w, h }`.
+* **Helper `getCollisions(activeRect, items)`:** Returns an array of impacted widget IDs.
+* **Core Function `resolveLayout(items, activeID, newPos)`:** A pure function returning the new grid state based on the logic above.
+* **Transitions:** Support smooth CSS `transform: translate(x, y)` animations for $W_{static}$ during the preview phase.
